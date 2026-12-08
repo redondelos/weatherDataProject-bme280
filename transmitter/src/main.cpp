@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <Wire.h>
+#include <Adafruit_Sensor.h>
 #include <DHT.h>
+#include <Adafruit_BME280.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <SPI.h>
@@ -24,33 +26,29 @@ const unsigned char twoWay[] PROGMEM = {
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 
 void printTitles();
-void displayValues(float h, float t, float f, float hic, float hif);
+void displayValues(float t, float h, float p);
 // ==============================================================
 
 // ==============================================================
-//                          DHT22 sensor
+//                          BME280 Sensor
 // --------------------------------------------------------------
-#define DHTPIN 4
-#define DHTTYPE DHT22
-
-DHT dht(DHTPIN, DHTTYPE);
+#define SEALEVELPRESSURE_HPA (1013.25) // hPa
+Adafruit_BME280 bme;
 
 // Declare a struct to define the values that sensor reading function should return
-struct DHTReadings
+struct BME280Readings
 {
-  float h;
   float t;
-  float f;
-  float hif;
-  float hic;
+  float h;
+  float p;
   bool valid;
 };
 
 // Declare a function to return sensor reading values
-DHTReadings readDHT22();
+BME280Readings readBME280();
 
 // Declare function to print things in serial monitor
-void printSerial(float h, float t, float f, float hic, float hif);
+void printSerial(float t, float h, float p);
 // ==============================================================
 
 // ==============================================================
@@ -72,7 +70,7 @@ SX1278 radio = new Module(
 void sendMessage();
 
 // Function to send sensor data
-void sendSensor(const DHTReadings &readings);
+void sendSensor(const BME280Readings &readings);
 
 // ==============================================================
 // Count seconds since program started to execute things every
@@ -86,9 +84,15 @@ void setup()
 {
   Serial.begin(9600);
 
-  // Initialize DHT22 Sensor
-  Serial.println("DHT22 TEST!");
-  dht.begin();
+  // BME 280 sensor
+  Wire.begin(21, 22); // SDA, SCL
+  if (!bme.begin(0x76))
+  {
+    Serial.println("BME280 not found. Check wiring/address.");
+    while (1)
+      ;
+  }
+  Serial.println("BME280 ready.");
 
   // Initialize LoRa
   Serial.println("Initializing LoRa...");
@@ -97,7 +101,7 @@ void setup()
   ConfigLoRa_t config;
 
   config.frequency = 470000000; // 470 MHz
-  config.bandwidth = 125;       // 125 kHz
+  config.bandwidth = 125000;    // 125 kHz
   config.spreadingFactor = 9;
   config.codingRate = 7;
   config.syncWord = 0x12;
@@ -148,17 +152,17 @@ void loop()
     lastRun = millis();
 
     // Get values from DHT22 sensor
-    DHTReadings readings = readDHT22();
+    BME280Readings readings = readBME280();
 
     // Print DHT22 values in serial monitor
-    printSerial(readings.h, readings.t, readings.f, readings.hic, readings.hif);
+    printSerial(readings.t, readings.h, readings.p);
 
     display.clearDisplay();
     printTitles();
 
     if (readings.valid)
     {
-      displayValues(readings.h, readings.t, readings.f, readings.hic, readings.hif);
+      displayValues(readings.t, readings.h, readings.p);
     }
     else
     {
@@ -176,42 +180,34 @@ void loop()
   };
 };
 
-DHTReadings readDHT22()
+BME280Readings readBME280()
 {
-  float h = dht.readHumidity();
   // Read temperature as Celsius (the default)
-  float t = dht.readTemperature();
-  // Read temperature as Fahrenheit (isFahrenheit = true)
-  float f = dht.readTemperature(true);
+  float t = bme.readTemperature();
+  // Read humidity (%)
+  float h = bme.readHumidity();
+  // Read pressure (divided by 100 to get hPa)
+  float p = bme.readPressure() / 100.0F;
 
   // Check if any reads failed and exit early (to try again).
-  if (isnan(h) || isnan(t) || isnan(f))
+  if (isnan(t) || isnan(h) || isnan(p))
   {
     Serial.println(F("Failed to read from DHT sensor!"));
-    return {0, 0, 0, 0, 0, false};
+    return {0, 0, 0, false};
   }
 
-  // Compute heat index in Fahrenheit (the default)
-  float hif = dht.computeHeatIndex(f, h);
-  // Compute heat index in Celsius (isFahreheit = false)
-  float hic = dht.computeHeatIndex(t, h, false);
-
-  return {h, t, f, hif, hic, true};
+  return {t, h, p, true};
 };
 
-void printSerial(float h, float t, float f, float hic, float hif)
+void printSerial(float t, float h, float p)
 {
-  Serial.print(F("Humidity: "));
-  Serial.print(h);
-  Serial.print(F("%  Temperature: "));
+  Serial.print(F("Temperature: "));
   Serial.print(t);
-  Serial.print(F("°C "));
-  Serial.print(f);
-  Serial.print(F("°F  Heat index: "));
-  Serial.print(hic);
-  Serial.print(F("°C "));
-  Serial.print(hif);
-  Serial.println(F("°F"));
+  Serial.print(F("ºC Humidity: "));
+  Serial.print(h);
+  Serial.print("% Pressure: ");
+  Serial.print(p);
+  Serial.println(F("hPa"));
 };
 
 void printTitles()
@@ -237,7 +233,7 @@ void printTitles()
   display.drawLine(63, 27, 63, 64, WHITE);
 };
 
-void displayValues(float h, float t, float f, float hic, float hif)
+void displayValues(float t, float h, float p)
 {
   display.setCursor(55, 16);
   display.print(h);
@@ -248,16 +244,16 @@ void displayValues(float h, float t, float f, float hic, float hif)
   display.print(t);
 
   display.setCursor(65, 37);
-  display.print(f);
+  display.print(t);
 
   display.setTextSize(1);
 
   display.setCursor(0, 54);
-  display.print("FL: ");
-  display.print(hic);
+  display.print("P: ");
+  display.print(p);
   display.setCursor(65, 54);
-  display.print("FL: ");
-  display.print(hif);
+  display.print("P: ");
+  display.print(p);
 }
 
 void sendMessage()
@@ -295,7 +291,7 @@ void sendMessage()
   }
 }
 
-void sendSensor(const DHTReadings &readings)
+void sendSensor(const BME280Readings &readings)
 {
   // Check whether the sensor readings are valid
   if (!readings.valid)
@@ -313,12 +309,10 @@ void sendSensor(const DHTReadings &readings)
   snprintf(
       message,
       sizeof(message),
-      "H=%.1f,T=%.1f,F=%.1f,HIC=%.1f,HIF=%.1f",
-      readings.h,
+      "T=%.1f,H=%.1f,P=%.1f",
       readings.t,
-      readings.f,
-      readings.hic,
-      readings.hif);
+      readings.h,
+      readings.p);
 
   Serial.print("Sending: ");
   Serial.println(message);
