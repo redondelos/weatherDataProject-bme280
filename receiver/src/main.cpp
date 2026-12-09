@@ -228,7 +228,8 @@ void parseMessage(String message)
   // Find the ending positions
   int tEnd = message.indexOf(",", tStart);
   int hEnd = message.indexOf(",", hStart);
-  int pEnd = message.indexOf(",", pStart);
+  // int pEnd = message.indexOf(",", pStart);
+  int pEnd = message.length();
 
   // Check that the separators exist
   if (tEnd < 0 || hEnd < 0 || pEnd < 0)
@@ -284,7 +285,7 @@ void parseMessage(String message)
   Serial.println(pressurePsi);
 
   // Print in OLED
-  displayValues(temperatureC, temperatureF, pressureHpa);
+  displayValues(temperatureC, humidity, pressureHpa);
 }
 
 // This function makes sure there are no extra decimal points or negative signs in wrong positions
