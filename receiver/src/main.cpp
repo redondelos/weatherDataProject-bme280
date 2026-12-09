@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <Wire.h>
+#include <Adafruit_Sensor.h>
 #include <DHT.h>
+#include <Adafruit_BME280.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <SPI.h>
@@ -212,58 +214,49 @@ String receiveMessage()
 void parseMessage(String message)
 {
   // Find the beginning of each field
-  int hStart = message.indexOf("H=");
   int tStart = message.indexOf("T=");
-  int fStart = message.indexOf("F=");
-  int hicStart = message.indexOf("HIC=");
-  int hifStart = message.indexOf("HIF=");
+  int hStart = message.indexOf("H=");
+  int pStart = message.indexOf("P=");
 
   // Check that all labels exist
-  if (hStart < 0 || tStart < 0 || fStart < 0 ||
-      hicStart < 0 || hifStart < 0)
+  if (tStart < 0 || hStart < 0 || pStart < 0)
   {
     Serial.println("Invalid message!");
     return;
   }
 
   // Find the ending positions
-  int hEnd = message.indexOf(",", hStart);
   int tEnd = message.indexOf(",", tStart);
-  int fEnd = message.indexOf(",", fStart);
-  int hicEnd = message.indexOf(",", hicStart);
-  int hifEnd = message.length();
+  int hEnd = message.indexOf(",", hStart);
+  int pEnd = message.indexOf(",", pStart);
 
   // Check that the separators exist
-  if (hEnd < 0 || tEnd < 0 || fEnd < 0 || hicEnd < 0)
+  if (tEnd < 0 || hEnd < 0 || pEnd < 0)
   {
     Serial.println("Invalid message!");
     return;
   }
 
   // Extract text
-  String humidityTxt = message.substring(hStart + 2, hEnd);
-  String temperatureCTxt = message.substring(tStart + 2, tEnd);
-  String temperatureFTxt = message.substring(fStart + 2, fEnd);
-  String hicTxt = message.substring(hicStart + 4, hicEnd);
-  String hifTxt = message.substring(hifStart + 4, hifEnd);
+  String temperatureTxt = message.substring(hStart + 2, hEnd);
+  String humidityTxt = message.substring(tStart + 2, tEnd);
+  String pressureTxt = message.substring(fStart + 2, fEnd);
 
   // Validate all numerical fields
-  if (!isValidNumber(humidityTxt) ||
-      !isValidNumber(temperatureCTxt) ||
-      !isValidNumber(temperatureFTxt) ||
-      !isValidNumber(hicTxt) ||
-      !isValidNumber(hifTxt))
+  if (!isValidNumber(temperatureTxt) ||
+      !isValidNumber(humidityTxt) ||
+      !isValidNumber(pressureTxt))
   {
     Serial.println("Invalid numerical data!");
     return;
   }
 
   // Convert strings into floats
-  float humidity = humidityTxt.toFloat();
   float temperatureC = temperatureCTxt.toFloat();
-  float temperatureF = temperatureFTxt.toFloat();
-  float heatIndexC = hicTxt.toFloat();
-  float heatIndexF = hifTxt.toFloat();
+  float temperatureF = (temperatureC * 9 / 5) + 32;
+  float humidity = humidityTxt.toFloat();
+  float pressureHpa = pressureTxt.toFloat();
+  float pressurePsi = pressureHpa * 0.01450377;
 
   // Validate humidity range
   if (humidity < 0 || humidity > 100)
@@ -275,23 +268,23 @@ void parseMessage(String message)
   // Print measurements
   Serial.println("--- Parsed measurements ---");
 
-  Serial.print("Humidity: ");
-  Serial.println(humidity);
-
   Serial.print("Temperature C: ");
   Serial.println(temperatureC);
 
   Serial.print("Temperature F: ");
   Serial.println(temperatureF);
 
-  Serial.print("Heat Index C: ");
-  Serial.println(heatIndexC);
+  Serial.print("Humidity: ");
+  Serial.println(humidity);
 
-  Serial.print("Heat Index F: ");
-  Serial.println(heatIndexF);
+  Serial.print("Pressure hPa: ");
+  Serial.println(pressureHpa);
+
+  Serial.print("Pressure psi: ");
+  Serial.println(pressurePsi);
 
   // Print in OLED
-  displayValues(humidity, temperatureC, temperatureF, heatIndexC, heatIndexF);
+  displayValues(humidity, temperatureC, temperatureF, pressureHpa, pressurePsi);
 }
 
 // This function makes sure there are no extra decimal points or negative signs in wrong positions
@@ -351,7 +344,7 @@ bool isValidNumber(String value)
   return true;
 }
 
-void displayValues(float h, float t, float f, float hic, float hif)
+void displayValues(float t, float h, float p)
 {
   display.setCursor(55, 16);
   display.print(h);
@@ -362,14 +355,16 @@ void displayValues(float h, float t, float f, float hic, float hif)
   display.print(t);
 
   display.setCursor(65, 37);
-  display.print(f);
+  display.print((t * 9 / 5) + 32);
 
   display.setTextSize(1);
 
   display.setCursor(0, 54);
-  display.print("FL: ");
-  display.print(hic);
+  // display.print("P: ");
+  display.print(p);
+  display.print("hPa");
   display.setCursor(65, 54);
-  display.print("FL: ");
-  display.print(hif);
+  // display.print("P: ");
+  display.print(p * 0.01450377);
+  display.print("psi");
 }
