@@ -311,7 +311,7 @@ void sendSensor(const BME280Readings &readings)
   snprintf(
       message,
       sizeof(message),
-      "T=%.1f,H=%.1f,P=%.1f",
+      "T=%.2f,H=%.2f,P=%.2f",
       readings.t,
       readings.h,
       readings.p);
