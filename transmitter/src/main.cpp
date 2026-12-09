@@ -244,16 +244,18 @@ void displayValues(float t, float h, float p)
   display.print(t);
 
   display.setCursor(65, 37);
-  display.print(t);
+  display.print((t * 9 / 5) + 32);
 
   display.setTextSize(1);
 
   display.setCursor(0, 54);
-  display.print("P: ");
+  // display.print("P: ");
   display.print(p);
+  display.print("hPa");
   display.setCursor(65, 54);
-  display.print("P: ");
-  display.print(p);
+  // display.print("P: ");
+  display.print(p * 0.01450377);
+  display.print("psi");
 }
 
 void sendMessage()
