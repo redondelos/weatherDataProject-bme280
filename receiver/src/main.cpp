@@ -51,7 +51,7 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 void printTitles();
 
 // Display values in OLED
-void displayValues(float h, float t, float f, float hic, float hif);
+void displayValues(float t, float h, float p);
 
 void setup()
 {
@@ -82,7 +82,7 @@ void setup()
   ConfigLoRa_t config;
 
   config.frequency = 470000000; // 470 MHz
-  config.bandwidth = 125;       // 125 kHz
+  config.bandwidth = 125000;    // 125 kHz
   config.spreadingFactor = 9;
   config.codingRate = 7;
   config.syncWord = 0x12;
@@ -238,9 +238,9 @@ void parseMessage(String message)
   }
 
   // Extract text
-  String temperatureTxt = message.substring(hStart + 2, hEnd);
-  String humidityTxt = message.substring(tStart + 2, tEnd);
-  String pressureTxt = message.substring(fStart + 2, fEnd);
+  String temperatureTxt = message.substring(tStart + 2, tEnd);
+  String humidityTxt = message.substring(hStart + 2, hEnd);
+  String pressureTxt = message.substring(pStart + 2, pEnd);
 
   // Validate all numerical fields
   if (!isValidNumber(temperatureTxt) ||
@@ -252,7 +252,7 @@ void parseMessage(String message)
   }
 
   // Convert strings into floats
-  float temperatureC = temperatureCTxt.toFloat();
+  float temperatureC = temperatureTxt.toFloat();
   float temperatureF = (temperatureC * 9 / 5) + 32;
   float humidity = humidityTxt.toFloat();
   float pressureHpa = pressureTxt.toFloat();
@@ -284,7 +284,7 @@ void parseMessage(String message)
   Serial.println(pressurePsi);
 
   // Print in OLED
-  displayValues(humidity, temperatureC, temperatureF, pressureHpa, pressurePsi);
+  displayValues(temperatureC, temperatureF, pressureHpa);
 }
 
 // This function makes sure there are no extra decimal points or negative signs in wrong positions
