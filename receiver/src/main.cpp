@@ -6,9 +6,16 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <SPI.h>
+#include <SD.h>
 #include <RadioLib.h>
 #include <map>
 #include <vector>
+
+// ESP32 I2C pins
+#define SDA_PIN 21
+#define SCL_PIN 22
+
+void i2cScanner();
 
 // ================================================================================================
 //                                       SYMBOLS FOR BITMAPS
@@ -34,10 +41,38 @@ SX1278 radio = new Module(LORA_CS, LORA_DIO0, LORA_RST, -1);
 String receiveMessage();
 
 // Parse string message into variables
-void parseMessage(String message);
+bool parseMessage(String message, float &temp, float &hum, float &press);
 
 // Function to check if value is valid once parsed
 bool isValidNumber(String value);
+// ==============================================================
+
+// ==============================================================
+//                    SD CARD MODULE CONFIG
+// --------------------------------------------------------------
+// NOTE: SD Card must be in MS-DOS (FAT32) format
+// --------------------------------------------------------------
+// SPI pin configuration
+#define SD_CS 13
+#define SD_MOSI 23
+#define SD_MISO 19
+#define SD_SCK 18
+
+void initializeSD();
+void retrieveCardInfo();
+bool sdReady = false;
+
+// Define file path
+const char *filePath = "/measurements_rtc.csv";
+// Create CSV
+void createCSV(const char *filePath);
+// Append test data to CSV
+void appendCSV(const char *filePath);
+// Save sensor data to CSV
+void saveToSd(unsigned long time, float t, float h, float p, const char *filePath);
+
+// Check if card is inserted
+bool isSdCardPresent();
 // ==============================================================
 
 // ==============================================================
@@ -53,9 +88,40 @@ void printTitles();
 // Display values in OLED
 void displayValues(float t, float h, float p);
 
+// Time interval for data saving
+const unsigned long INTERVAL_DATA = 10000; // ms
+unsigned long lastRun_data = 0;
+
 void setup()
 {
   Serial.begin(9600);
+
+  // Initialize SDA and SCL pins
+  Wire.begin(SDA_PIN, SCL_PIN); // SDA, SCL
+
+  // =================================================
+  // Initialize SD Card
+  // -------------------------------------------------
+  initializeSD();
+  retrieveCardInfo();
+  // -------------------------------------------------
+
+  // -------------------------------------------------
+  //              Initialize CSV file
+  // -------------------------------------------------
+  // Create csv file and headers
+  createCSV(filePath);
+  // -------------------------------------------------
+
+  // -------------------------------------------------
+  // Append test data to SD card
+  // -------------------------------------------------
+  // appendCSV(filePath);
+  // -------------------------------------------------
+
+  // Scan I2C devices
+  i2cScanner();
+  // =================================================
 
   // Initialize OLED Display
 
@@ -127,40 +193,75 @@ void loop()
 
   if (message.length() > 0)
   {
+    float myTemp, myHumidity, myPressure;
 
-    parseMessage(message);
+    if (parseMessage(message, myTemp, myHumidity, myPressure))
+    {
+      // All three values are now available here.
+
+      // Print in OLED
+      displayValues(myTemp, myHumidity, myPressure);
+    }
   }
 
   // displayValues(parseMessage);
 
+  // Check if SD card is inserted
+  if (!isSdCardPresent())
+  {
+    display.setCursor(0, 16);
+    display.print("NC");
+  }
+  else
+  {
+    display.setCursor(0, 16);
+    display.print("CARD");
+    // display.print("CARD");
+  }
+
   display.display();
-};
+
+  if (millis() - lastRun_data >= INTERVAL_DATA)
+  {
+    lastRun_data = millis();
+
+    // Get values from DHT22 sensor
+    String message = receiveMessage();
+
+    if (message.length() > 0)
+    {
+      float myTemp, myHumidity, myPressure;
+
+      if (parseMessage(message, myTemp, myHumidity, myPressure))
+      {
+        // All three values are now available here.
+
+        // Save data to SD Card
+        if (sdReady)
+        {
+          saveToSd(millis(), myTemp, myHumidity, myPressure, filePath);
+        }
+        else
+        {
+          Serial.println("Measurement not saved: SD or RTC unavailable.");
+        }
+      }
+    }
+  };
+}
 
 void printTitles()
 {
-  // display.setCursor(0, 0);
-  // display.print("DHT22 Sensor");
-
-  display.setCursor(0, 0);
-  display.println("TX: ");
-
   display.drawLine(0, 14, 128, 14, WHITE);
-  display.setCursor(0, 16);
+  display.setCursor(10, 56);
   display.print("Humidity: ");
 
-  display.drawLine(0, 25, 128, 25, WHITE);
+  display.drawLine(0, 32, 128, 32, WHITE);
 
-  display.setCursor(0, 27);
-  display.print("Temp in ");
-  display.write(247);
-  display.print("C");
+  display.drawLine(63, 32, 63, 54, WHITE);
 
-  display.setCursor(65, 27);
-  display.print("Temp in ");
-  display.write(247);
-  display.print("F");
-  display.drawLine(63, 27, 63, 64, WHITE);
-};
+  display.drawLine(0, 54, 128, 54, WHITE);
+}
 
 String receiveMessage()
 {
@@ -211,7 +312,7 @@ String receiveMessage()
   return receivedMessage;
 }
 
-void parseMessage(String message)
+bool parseMessage(String message, float &temp, float &hum, float &press)
 {
   // Find the beginning of each field
   int tStart = message.indexOf("T=");
@@ -222,7 +323,7 @@ void parseMessage(String message)
   if (tStart < 0 || hStart < 0 || pStart < 0)
   {
     Serial.println("Invalid message!");
-    return;
+    return false;
   }
 
   // Find the ending positions
@@ -235,7 +336,7 @@ void parseMessage(String message)
   if (tEnd < 0 || hEnd < 0 || pEnd < 0)
   {
     Serial.println("Invalid message!");
-    return;
+    return false;
   }
 
   // Extract text
@@ -249,7 +350,7 @@ void parseMessage(String message)
       !isValidNumber(pressureTxt))
   {
     Serial.println("Invalid numerical data!");
-    return;
+    return false;
   }
 
   // Convert strings into floats
@@ -263,7 +364,7 @@ void parseMessage(String message)
   if (humidity < 0 || humidity > 100)
   {
     Serial.println("Humidity out of range!");
-    return;
+    return false;
   }
 
   // Print measurements
@@ -284,8 +385,10 @@ void parseMessage(String message)
   Serial.print("Pressure psi: ");
   Serial.println(pressurePsi);
 
-  // Print in OLED
-  displayValues(temperatureC, humidity, pressureHpa);
+  temp = temperatureC;
+  hum = humidity;
+  press = pressureHpa;
+  return true;
 }
 
 // This function makes sure there are no extra decimal points or negative signs in wrong positions
@@ -347,25 +450,226 @@ bool isValidNumber(String value)
 
 void displayValues(float t, float h, float p)
 {
-  display.setCursor(55, 16);
+  display.setCursor(65, 56);
   display.print(h);
   display.print(" %");
 
-  display.setTextSize(2);
-  display.setCursor(0, 37);
+  display.setTextSize(1);
+  display.setCursor(0, 35);
   display.print(t);
+  display.write(247);
+  display.print("C");
 
-  display.setCursor(65, 37);
+  display.setCursor(65, 35);
   display.print((t * 9 / 5) + 32);
+  display.write(247);
+  display.print("F");
 
   display.setTextSize(1);
 
-  display.setCursor(0, 54);
+  display.setCursor(0, 45);
   // display.print("P: ");
   display.print(p);
   display.print("hPa");
-  display.setCursor(65, 54);
+  display.setCursor(65, 45);
   // display.print("P: ");
   display.print(p * 0.01450377);
   display.print("psi");
+}
+
+void initializeSD()
+{
+  // SD CARD MODULE CONFIG
+  Serial.println("\n--- SD CARD DIAGNOSTICS ---");
+  // Initialize SD card at a conservative SPI frequency (1 MHz)
+  if (!SD.begin(SD_CS, SPI, 1000000))
+  {
+
+    Serial.println("ERROR: SD card initialization failed!");
+    sdReady = false;
+
+    // Check whether a card was detected
+    if (SD.cardType() == CARD_NONE)
+    {
+      Serial.println("No SD card detected.");
+    }
+
+    return;
+  }
+
+  Serial.println("SUCCESS: SD card initialized!");
+  sdReady = true;
+}
+
+void retrieveCardInfo()
+{
+  // Retrieve card information
+  uint8_t cardType = SD.cardType();
+
+  Serial.print("Card type: ");
+
+  if (cardType == CARD_MMC)
+  {
+    Serial.println("MMC");
+  }
+  else if (cardType == CARD_SD)
+  {
+    Serial.println("SDSC");
+  }
+  else if (cardType == CARD_SDHC)
+  {
+    Serial.println("SDHC / SDXC");
+  }
+  else
+  {
+    Serial.println("Unknown");
+  }
+
+  uint64_t cardSize = SD.cardSize() / (1024 * 1024);
+
+  Serial.print("Card capacity: ");
+  Serial.print(cardSize);
+  Serial.println(" MB");
+}
+
+void createCSV(const char *filePath)
+{
+  if (sdReady)
+  {
+    // Create file and write headers if it doesn't exist
+    if (!SD.exists(filePath))
+    {
+      File file = SD.open(filePath, FILE_WRITE);
+
+      if (!file)
+      {
+        Serial.println("Error creating CSV file!");
+        sdReady = false;
+        return;
+      }
+
+      Serial.println("Creating CSV file...");
+
+      file.println("Time,Temperature_C,Humidity_pct,Pressure_hPa");
+
+      file.close();
+
+      Serial.println("CSV headers written successfully!");
+    }
+    Serial.println("CSV file already exists");
+  }
+}
+
+void appendCSV(const char *filePath)
+{
+  // Open file to append test measurements
+  File file = SD.open(filePath, FILE_APPEND);
+
+  if (!file)
+  {
+    Serial.println("Error opening CSV file!");
+    return;
+  }
+
+  Serial.println("Writing test measurements...");
+
+  // Test measurement 1
+  file.println("1000,24.5,55.2,1012.4");
+
+  // Test measurement 2
+  file.println("2000,24.6,55.1,1012.5");
+
+  // Test measurement 3
+  file.println("3000,24.7,55.3,1012.3");
+
+  // Close file
+  file.close();
+
+  Serial.println("Measurements saved successfully!");
+  // -------------------------------------------------
+}
+
+void saveToSd(unsigned long time, float t, float h, float p, const char *filePath)
+{
+  // Open file to append test measurements
+  File file = SD.open(filePath, FILE_APPEND);
+
+  if (!file)
+  {
+    Serial.println("Error opening CSV file!");
+    return;
+  }
+
+  // file.print(getDateTime());
+  file.print(time);
+  file.print(",");
+  file.print(t, 2);
+  file.print(",");
+  file.print(h, 2);
+  file.print(",");
+  file.println(p, 2);
+
+  file.close();
+
+  Serial.println("Measurement saved to SD card.");
+}
+
+void i2cScanner()
+{
+  Serial.println();
+  Serial.println("--- I2C SCANNER ---");
+  Serial.println("Scanning I2C devices...");
+
+  byte devicesFound = 0;
+
+  // Scan all possible I2C addresses
+  for (byte address = 1; address < 127; address++)
+  {
+
+    Wire.beginTransmission(address);
+
+    byte error = Wire.endTransmission();
+
+    if (error == 0)
+    {
+      Serial.print("Device found at address: 0x");
+
+      if (address < 16)
+      {
+        Serial.print("0");
+      }
+
+      Serial.println(address, HEX);
+
+      devicesFound++;
+    }
+  }
+
+  Serial.println();
+
+  if (devicesFound == 0)
+  {
+    Serial.println("No I2C devices found.");
+  }
+  else
+  {
+    Serial.print("Total devices found: ");
+    Serial.println(devicesFound);
+  }
+}
+
+bool isSdCardPresent()
+{
+  // 1. Try opening the root directory to see if the mounted card is still there
+  File root = SD.open("/");
+  if (root)
+  {
+    root.close();
+    return true; // Card is still inserted; do NOT call SD.end()
+  }
+
+  // 2. If opening failed, the card was removed (or never mounted).
+  // Clean up the dead mount and try to mount again (in case it was just re-inserted).
+  SD.end();
+  return SD.begin(SD_CS);
 }
