@@ -73,6 +73,9 @@ void saveToSd(unsigned long time, float t, float h, float p, const char *filePat
 
 // Check if card is inserted
 bool isSdCardPresent();
+// SD card monitoring interval
+const unsigned long SD_CHECK_INTERVAL = 5000;
+unsigned long lastSDCheck = 0;
 // ==============================================================
 
 // ==============================================================
@@ -98,6 +101,8 @@ void setup()
 
   // Initialize SDA and SCL pins
   Wire.begin(SDA_PIN, SCL_PIN); // SDA, SCL
+  // Initialize SPI bus
+  SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
 
   // =================================================
   // Initialize SD Card
@@ -188,24 +193,6 @@ void loop()
 
   printTitles();
 
-  // Parse message
-  String message = receiveMessage();
-
-  if (message.length() > 0)
-  {
-    float myTemp, myHumidity, myPressure;
-
-    if (parseMessage(message, myTemp, myHumidity, myPressure))
-    {
-      // All three values are now available here.
-
-      // Print in OLED
-      displayValues(myTemp, myHumidity, myPressure);
-    }
-  }
-
-  // displayValues(parseMessage);
-
   // Check if SD card is inserted
   if (!isSdCardPresent())
   {
@@ -219,22 +206,24 @@ void loop()
     // display.print("CARD");
   }
 
-  display.display();
+  // Parse message
+  String message = receiveMessage();
 
-  if (millis() - lastRun_data >= INTERVAL_DATA)
+  if (message.length() > 0)
   {
-    lastRun_data = millis();
+    float myTemp, myHumidity, myPressure;
 
-    // Get values from DHT22 sensor
-    String message = receiveMessage();
-
-    if (message.length() > 0)
+    if (parseMessage(message, myTemp, myHumidity, myPressure))
     {
-      float myTemp, myHumidity, myPressure;
+      // All three values are now available here.
 
-      if (parseMessage(message, myTemp, myHumidity, myPressure))
+      // Print in OLED
+      displayValues(myTemp, myHumidity, myPressure);
+
+      // Save data to SD card every 10 seconds
+      if (millis() - lastRun_data >= INTERVAL_DATA)
       {
-        // All three values are now available here.
+        lastRun_data = millis();
 
         // Save data to SD Card
         if (sdReady)
@@ -247,7 +236,11 @@ void loop()
         }
       }
     }
-  };
+  }
+
+  // displayValues(parseMessage);
+
+  display.display();
 }
 
 void printTitles()
@@ -597,6 +590,10 @@ void saveToSd(unsigned long time, float t, float h, float p, const char *filePat
   if (!file)
   {
     Serial.println("Error opening CSV file!");
+
+    sdReady = false;
+    SD.end();
+
     return;
   }
 
@@ -660,16 +657,41 @@ void i2cScanner()
 
 bool isSdCardPresent()
 {
-  // 1. Try opening the root directory to see if the mounted card is still there
-  File root = SD.open("/");
-  if (root)
+  // Don't check the SD card on every loop iteration
+  if (millis() - lastSDCheck < SD_CHECK_INTERVAL)
   {
-    root.close();
-    return true; // Card is still inserted; do NOT call SD.end()
+    return sdReady;
   }
 
-  // 2. If opening failed, the card was removed (or never mounted).
-  // Clean up the dead mount and try to mount again (in case it was just re-inserted).
-  SD.end();
-  return SD.begin(SD_CS);
+  lastSDCheck = millis();
+
+  if (sdReady)
+  {
+    // 1. Try opening the root directory to see if the mounted card is still there
+    File root = SD.open("/");
+    if (root)
+    {
+      root.close();
+      return true; // Card is still inserted; do NOT call SD.end()
+    }
+
+    Serial.println("SD card disconnected!");
+
+    SD.end();
+    sdReady = false;
+  }
+
+  // If the card was unavailable, attempt reconnection
+  Serial.println("Attempting SD card reconnection...");
+
+  if (SD.begin(SD_CS, SPI, 1000000))
+  {
+    Serial.println("SD card reconnected!");
+    sdReady = true;
+    return true;
+  }
+
+  Serial.println("SD card still unavailable.");
+
+  return false;
 }
